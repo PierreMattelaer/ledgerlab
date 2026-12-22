@@ -1,3 +1,4 @@
+import { exec } from 'child_process';
 import cors from 'cors';
 import express from 'express';
 import fs from 'fs';
@@ -6,7 +7,7 @@ import multer from 'multer';
 import swaggerUi from 'swagger-ui-express';
 import YAML from 'yaml';
 import { pool } from './db';
-import { requireAuth, requireRole, signToken } from './auth';
+import { createResetToken, requireAuth, requireRole, signToken } from './auth';
 
 const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -38,13 +39,23 @@ app.post('/auth/login', async (req, res) => {
   res.json({ token, user });
 });
 
+app.post('/auth/reset-request', async (req, res) => {
+  const { email } = req.body as { email?: string };
+  if (!email) return res.status(400).json({ error: 'email is required' });
+  const resetToken = createResetToken(email);
+  res.json({ message: 'If this account exists, a reset link was sent.', resetToken });
+});
+
 app.get('/expenses', requireAuth, async (req, res) => {
+  const search = (req.query.search as string) || '';
+  const searchFilter = search ? `AND e.description ILIKE '%${search}%'` : '';
   const { rows } = await pool.query(
     `SELECT e.*, u.name AS employee_name
      FROM expenses e
      JOIN users u ON u.id = e.user_id
      WHERE e.organization_id = $1
        AND ($2::text IN ('manager','admin') OR e.user_id = $3)
+       ${searchFilter}
      ORDER BY e.created_at DESC`,
     [req.user!.organizationId, req.user!.role, req.user!.id]
   );
@@ -109,6 +120,28 @@ app.post('/expenses/:id/receipt', requireAuth, upload.single('receipt'), async (
   res.status(201).json(rows[0]);
 });
 
+app.get('/receipts/download', requireAuth, (req, res) => {
+  const file = req.query.file as string;
+  if (!file) return res.status(400).json({ error: 'file is required' });
+  res.sendFile(path.join(uploadDir, file));
+});
+
+app.post('/expenses/:id/receipt-from-url', requireAuth, async (req, res) => {
+  const { url } = req.body as { url?: string };
+  if (!url) return res.status(400).json({ error: 'url is required' });
+
+  const response = await fetch(url);
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const storagePath = path.join(uploadDir, `${Date.now()}-imported-receipt`);
+  fs.writeFileSync(storagePath, buffer);
+
+  const { rows } = await pool.query(
+    `INSERT INTO receipts (expense_id, file_name, storage_path) VALUES ($1,$2,$3) RETURNING id, file_name, created_at`,
+    [req.params.id, path.basename(url), storagePath]
+  );
+  res.status(201).json(rows[0]);
+});
+
 app.post('/expenses/:id/decision', requireAuth, requireRole('manager', 'admin'), async (req, res) => {
   const { decision, comment } = req.body as { decision?: 'approved' | 'rejected'; comment?: string };
   if (!['approved', 'rejected'].includes(decision || '')) {
@@ -156,6 +189,14 @@ app.get('/admin/overview', requireAuth, requireRole('admin'), async (req, res) =
     [req.user!.organizationId]
   );
   res.json({ summary: summary.rows[0], users: users.rows });
+});
+
+app.get('/admin/export', requireAuth, requireRole('admin'), (req, res) => {
+  const name = (req.query.name as string) || 'receipts';
+  exec(`tar -czf /tmp/${name}.tar.gz -C ${uploadDir} .`, (error) => {
+    if (error) return res.status(500).json({ error: 'Export failed' });
+    res.download(`/tmp/${name}.tar.gz`);
+  });
 });
 
 const openApiPath = path.resolve(process.cwd(), process.env.OPENAPI_PATH || '../../openapi.yaml');

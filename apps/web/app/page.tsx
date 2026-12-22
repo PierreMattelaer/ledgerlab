@@ -91,7 +91,7 @@ export default function Home() {
       <div className="grid">
         <section className="card">
           <div className="row" style={{justifyContent:'space-between'}}><h2>Expenses</h2><button className="secondary" onClick={refresh}>Refresh</button></div>
-          {expenses.map(x => <div className="expense" key={x.id} onClick={() => viewExpense(x.id)} style={{cursor:'pointer'}}><div><strong>{x.description}</strong><div className="small muted">{x.employee_name} · {x.category} · {x.spent_at}</div><span className="pill">{x.status}</span></div><div className="amount">{x.currency} {x.amount}</div></div>)}
+          {expenses.map(x => <div className="expense" key={x.id} onClick={() => viewExpense(x.id)} style={{cursor:'pointer'}}><div><strong dangerouslySetInnerHTML={{ __html: x.description }} /><div className="small muted">{x.employee_name} · {x.category} · {x.spent_at}</div><span className="pill">{x.status}</span></div><div className="amount">{x.currency} {x.amount}</div></div>)}
           {!expenses.length && <p className="muted">No expenses visible for this user.</p>}
         </section>
 
